@@ -3,7 +3,13 @@ from django.db.models import Max
 from transactions.models import DataQualityIssue, Transaction
 
 
-def get_data_quality_issues(status=None):
+def get_data_quality_issues(
+    status=None,
+    action=None,
+    issue_type=None,
+    source_file=None,
+    ingestion_run_id=None,
+):
     issues = (
         DataQualityIssue.objects.select_related(
             "source_row",
@@ -18,6 +24,16 @@ def get_data_quality_issues(status=None):
     )
     if status is not None:
         issues = issues.filter(status=status)
+    if action is not None:
+        issues = issues.filter(action=action)
+    if issue_type is not None:
+        issues = issues.filter(issue_type=issue_type)
+    if source_file is not None:
+        issues = issues.filter(source_row__source_file=source_file)
+    if ingestion_run_id is not None:
+        issues = issues.filter(
+            source_row__ingestion_run_id=ingestion_run_id,
+        )
     return issues
 
 

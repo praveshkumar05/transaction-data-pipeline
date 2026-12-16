@@ -1,5 +1,28 @@
 from rest_framework import serializers
 
+from transactions.models import Action, DataQualityIssue, IssueType
+
+
+class DataQualityQueryParamsSerializer(serializers.Serializer):
+    status = serializers.ChoiceField(
+        choices=DataQualityIssue.Status.choices,
+        required=False,
+    )
+    action = serializers.ChoiceField(choices=Action.choices, required=False)
+    issue_type = serializers.ChoiceField(
+        choices=IssueType.choices,
+        required=False,
+    )
+    source_file = serializers.CharField(
+        required=False,
+        allow_blank=False,
+        trim_whitespace=True,
+    )
+    ingestion_run_id = serializers.IntegerField(required=False, min_value=1)
+    page = serializers.IntegerField(required=False, min_value=1)
+    page_size = serializers.IntegerField(required=False, min_value=1, max_value=100)
+    include_raw = serializers.BooleanField(required=False, default=False)
+
 
 class DataQualityIssueSerializer(serializers.Serializer):
     id = serializers.IntegerField()
@@ -17,6 +40,12 @@ class DataQualityIssueSerializer(serializers.Serializer):
     related_row_numbers = serializers.SerializerMethodField()
     raw_row = serializers.JSONField(source="source_row.raw_row")
 
+    def get_fields(self):
+        fields = super().get_fields()
+        if not self.context.get("include_raw", False):
+            fields.pop("raw_row")
+        return fields
+
     def get_related_row_numbers(self, obj):
         return sorted(
             relation.source_row.row_number
@@ -24,8 +53,17 @@ class DataQualityIssueSerializer(serializers.Serializer):
         )
 
 
+class DataQualitySummarySerializer(serializers.Serializer):
+    total = serializers.IntegerField()
+    by_action = serializers.DictField(child=serializers.IntegerField())
+    by_issue_type = serializers.DictField(child=serializers.IntegerField())
+
+
 class DataQualityReportSerializer(serializers.Serializer):
     count = serializers.IntegerField()
+    summary = DataQualitySummarySerializer()
+    next = serializers.URLField(allow_null=True)
+    previous = serializers.URLField(allow_null=True)
     issues = DataQualityIssueSerializer(many=True)
 
 

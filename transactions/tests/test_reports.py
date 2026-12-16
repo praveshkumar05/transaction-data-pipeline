@@ -49,6 +49,17 @@ class DataQualityReportViewTests(TestCase):
 
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.data["count"], 1)
+        self.assertEqual(response.data["summary"]["total"], 1)
+        self.assertEqual(
+            response.data["summary"]["by_action"]["quarantined"],
+            1,
+        )
+        self.assertEqual(
+            response.data["summary"]["by_issue_type"]["invalid_number"],
+            1,
+        )
+        self.assertIsNone(response.data["next"])
+        self.assertIsNone(response.data["previous"])
         self.assertEqual(
             response.data["issues"],
             [
@@ -64,10 +75,109 @@ class DataQualityReportViewTests(TestCase):
                     "action": Action.QUARANTINED,
                     "status": DataQualityIssue.Status.OPEN,
                     "related_row_numbers": [8],
-                    "raw_row": {"transaction_id": "TXN-1", "quantity": "-1"},
                 }
             ],
         )
+        self.assertNotIn("raw_row", response.data["issues"][0])
+
+    def test_includes_raw_row_when_requested(self):
+        response = self.client.get("/api/data-quality/?include_raw=true")
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(
+            response.data["issues"][0]["raw_row"],
+            {"transaction_id": "TXN-1", "quantity": "-1"},
+        )
+
+    def test_filters_by_issue_fields_source_and_ingestion_run(self):
+        other_run = IngestionRun.objects.create(
+            source_key="test_feed",
+            file_name="other.csv",
+            content_hash="b" * 64,
+            status=IngestionRun.Status.COMPLETED,
+        )
+        other_row = SourceRowWithIssue.objects.create(
+            ingestion_run=other_run,
+            source_file="other.csv",
+            row_number=2,
+            raw_row={"transaction_id": "TXN-2"},
+            transaction_id="TXN-2",
+        )
+        DataQualityIssue.objects.create(
+            source_row=other_row,
+            transaction_id="TXN-2",
+            column_name="date",
+            issue_type=IssueType.MISSING_VALUE,
+            message="Missing value recovered from a duplicate.",
+            action=Action.FIXED,
+            status=DataQualityIssue.Status.RESOLVED,
+        )
+
+        filters = (
+            {"status": "open"},
+            {"action": "quarantined"},
+            {"issue_type": "invalid_number"},
+            {"source_file": "transactions.csv"},
+            {"ingestion_run_id": self.run.id},
+            {
+                "status": "open",
+                "action": "quarantined",
+                "issue_type": "invalid_number",
+                "source_file": "transactions.csv",
+                "ingestion_run_id": self.run.id,
+            },
+        )
+        for filter_params in filters:
+            with self.subTest(filters=filter_params):
+                response = self.client.get(
+                    "/api/data-quality/",
+                    filter_params,
+                )
+                self.assertEqual(response.status_code, 200)
+                self.assertEqual(response.data["count"], 1)
+
+    def test_paginates_issues_but_summarizes_all_filtered_issues(self):
+        DataQualityIssue.objects.create(
+            source_row=self.source_row,
+            transaction_id="TXN-1",
+            column_name="date",
+            issue_type=IssueType.INVALID_DATE,
+            message="Invalid date.",
+            action=Action.QUARANTINED,
+        )
+
+        first_page = self.client.get(
+            "/api/data-quality/?page=1&page_size=1",
+        )
+        second_page = self.client.get(
+            "/api/data-quality/?page=2&page_size=1",
+        )
+
+        self.assertEqual(first_page.status_code, 200)
+        self.assertEqual(first_page.data["count"], 2)
+        self.assertEqual(first_page.data["summary"]["total"], 2)
+        self.assertEqual(
+            first_page.data["summary"]["by_issue_type"]["invalid_number"],
+            1,
+        )
+        self.assertEqual(
+            first_page.data["summary"]["by_issue_type"]["invalid_date"],
+            1,
+        )
+        self.assertEqual(len(first_page.data["issues"]), 1)
+        self.assertIsNotNone(first_page.data["next"])
+        self.assertIsNone(first_page.data["previous"])
+        self.assertEqual(second_page.status_code, 200)
+        self.assertEqual(len(second_page.data["issues"]), 1)
+        self.assertIsNone(second_page.data["next"])
+        self.assertIsNotNone(second_page.data["previous"])
+
+    def test_rejects_invalid_filters_and_page_sizes(self):
+        invalid_action = self.client.get("/api/data-quality/?action=unknown")
+        oversized_page = self.client.get("/api/data-quality/?page_size=101")
+
+        self.assertEqual(invalid_action.status_code, 400)
+        self.assertEqual(oversized_page.status_code, 400)
 
     def test_returns_empty_report_when_no_issues_exist(self):
         self.issue.delete()
@@ -75,7 +185,11 @@ class DataQualityReportViewTests(TestCase):
         response = self.client.get("/api/data-quality/")
 
         self.assertEqual(response.status_code, 200)
-        self.assertEqual(response.data, {"count": 0, "issues": []})
+        self.assertEqual(response.data["count"], 0)
+        self.assertEqual(response.data["summary"]["total"], 0)
+        self.assertEqual(response.data["issues"], [])
+        self.assertIsNone(response.data["next"])
+        self.assertIsNone(response.data["previous"])
 
     def test_filters_issue_history_by_status(self):
         self.issue.status = DataQualityIssue.Status.SUPERSEDED
@@ -84,7 +198,9 @@ class DataQualityReportViewTests(TestCase):
         response = self.client.get("/api/data-quality/?status=open")
 
         self.assertEqual(response.status_code, 200)
-        self.assertEqual(response.data, {"count": 0, "issues": []})
+        self.assertEqual(response.data["count"], 0)
+        self.assertEqual(response.data["summary"]["total"], 0)
+        self.assertEqual(response.data["issues"], [])
 
 
 class TransactionReportViewTests(TestCase):

@@ -1,8 +1,10 @@
-from rest_framework.exceptions import NotFound, ValidationError
+from django.db.models import Count
+from rest_framework.exceptions import NotFound
+from rest_framework.pagination import PageNumberPagination
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from transactions.models import DataQualityIssue
+from transactions.models import Action, DataQualityIssue, IssueType
 from transactions.selectors import (
     get_data_quality_issues,
     get_distributor_summary_transactions,
@@ -14,6 +16,7 @@ from transactions.selectors import (
 from transactions.serializers import (
     ClientHistoryReportSerializer,
     DataQualityReportSerializer,
+    DataQualityQueryParamsSerializer,
     DistributorSummaryReportSerializer,
     NegativeFlowsReportSerializer,
 )
@@ -24,22 +27,63 @@ from transactions.services import (
 )
 
 
+class DataQualityPagination(PageNumberPagination):
+    page_size = 50
+    page_size_query_param = "page_size"
+    max_page_size = 100
+
+
+def _count_issues_by(queryset, field_name, choices):
+    counts = {value: 0 for value, _label in choices}
+    grouped_counts = (
+        queryset.order_by()
+        .values(field_name)
+        .annotate(total=Count("id"))
+    )
+    for group in grouped_counts:
+        counts[group[field_name]] = group["total"]
+    return counts
+
+
 class DataQualityReportView(APIView):
     def get(self, request):
-        status = request.query_params.get("status")
-        allowed_statuses = {
-            value for value, _label in DataQualityIssue.Status.choices
-        }
-        if status is not None and status not in allowed_statuses:
-            raise ValidationError(
-                {"status": f"Choose one of: {', '.join(sorted(allowed_statuses))}."}
-            )
-        issues = get_data_quality_issues(status=status)
+        query_params = DataQualityQueryParamsSerializer(
+            data=request.query_params,
+        )
+        query_params.is_valid(raise_exception=True)
+        params = query_params.validated_data
+        issues = get_data_quality_issues(
+            status=params.get("status"),
+            action=params.get("action"),
+            issue_type=params.get("issue_type"),
+            source_file=params.get("source_file"),
+            ingestion_run_id=params.get("ingestion_run_id"),
+        )
+
+        paginator = DataQualityPagination()
+        page = paginator.paginate_queryset(issues, request, view=self)
+        total = paginator.page.paginator.count
         serializer = DataQualityReportSerializer(
             {
-                "count": issues.count(),
-                "issues": issues,
-            }
+                "count": total,
+                "summary": {
+                    "total": total,
+                    "by_action": _count_issues_by(
+                        issues,
+                        "action",
+                        Action.choices,
+                    ),
+                    "by_issue_type": _count_issues_by(
+                        issues,
+                        "issue_type",
+                        IssueType.choices,
+                    ),
+                },
+                "next": paginator.get_next_link(),
+                "previous": paginator.get_previous_link(),
+                "issues": page,
+            },
+            context={"include_raw": params["include_raw"]},
         )
         return Response(serializer.data)
 

@@ -59,8 +59,22 @@ python manage.py test
 |---|---|
 | `GET /api/distributors/summary/` | Client count, invested value, estimated current value, and net flows for each distributor. |
 | `GET /api/clients/<client_id>/transactions/` | A client's transaction history and running portfolio value. |
-| `GET /api/data-quality/` | Data issues with source file, row number, original row, action taken, and related rows. Filter by status with `?status=open`, `?status=resolved`, or `?status=superseded`. |
+| `GET /api/data-quality/` | Paginated data issues with source file, row number, action, and related rows. Supports filtering and an optional original row; see below. |
 | `GET /api/reports/negative-flows/` | Distributors with negative net flows in the latest month in the accepted data, plus their redeeming clients. |
+
+The data-quality report accepts `status`, `action`, `issue_type`,
+`source_file`, and `ingestion_run_id` filters. For example:
+
+```text
+/api/data-quality/?action=quarantined&issue_type=invalid_number&page=1&page_size=25
+```
+
+Results default to 50 issues per page; `page_size` can be set up to 100. The
+`count` and `summary` describe all issues matching the filters, not only the
+current page. The summary includes counts by action and issue type. Original
+source data is omitted from list responses by default; add `include_raw=true`
+when it is needed. The response includes the numeric `ingestion_run_id` for
+each issue, which can be used to filter one upload.
 
 ### Try the API from the command line
 
