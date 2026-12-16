@@ -62,6 +62,24 @@ python manage.py test
 | `GET /api/data-quality/` | Data issues with source file, row number, original row, action taken, and related rows. Filter by status with `?status=open`, `?status=resolved`, or `?status=superseded`. |
 | `GET /api/reports/negative-flows/` | Distributors with negative net flows in the latest month in the accepted data, plus their redeeming clients. |
 
+### Try the API from the command line
+
+Start the server with `python manage.py runserver`. With it running, open a
+second terminal and use `curl` to request an endpoint. Pipe the JSON response
+through Python's built-in formatter to make it easier to read:
+
+```bash
+curl -fsS http://127.0.0.1:8000/api/distributors/summary/ | python -m json.tool
+curl -fsS http://127.0.0.1:8000/api/clients/AIF-015/transactions/ | python -m json.tool
+curl -fsS 'http://127.0.0.1:8000/api/data-quality/?status=open' | python -m json.tool
+curl -fsS http://127.0.0.1:8000/api/reports/negative-flows/ | python -m json.tool
+```
+
+Replace `AIF-015` with a client ID from your data to see another client's
+history. The supplied CSV's client `AIF-015` has a transaction in the latest
+month. Run migrations and ingest the CSV before requesting reports; otherwise
+the database may not contain transaction data.
+
 ### How the reports calculate value
 
 - Distributor net flow is purchase value minus redemption value.
