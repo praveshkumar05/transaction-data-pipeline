@@ -17,9 +17,8 @@ Including another URLconf
 from django.contrib import admin
 from django.urls import include, path
 
-from transactions import urls as transaction_urls
 urlpatterns = [
-    path('admin/', admin.site.urls),   
-    # path('transactions/', transaction_urls.urlpatterns),  # Include the URLs from the transactions app
+    path("admin/", admin.site.urls),
+    path("api/", include("transactions.urls")),
 ]
     
