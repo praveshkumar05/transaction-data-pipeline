@@ -7,8 +7,8 @@ Alternative Investment Fund (AIF) transactions into PostgreSQL. It checks the
 data, loads usable transactions, keeps problematic rows for review, and
 provides APIs for portfolio summaries and data-quality reports.
 
-The pipeline corrects a value only when the source data supports that
-correction. It flags uncertain assumptions and quarantines invalid or
+I designed the pipeline to correct a value only when the source data supports
+the correction. It flags uncertain assumptions and quarantines invalid or
 conflicting rows rather than guessing.
 
 ## Setup and run
@@ -120,9 +120,9 @@ their redemption amount and count.
 | `data_quality_issues` | Problems found, actions taken, and whether each issue is open, resolved, or superseded. |
 | `issue_related_source_rows` | Links an issue to other relevant source rows. |
 
-Accepted transactions are stored separately from source rows and issues. This
-means a bad update cannot replace previously accepted values, and the original
-input remains available for review. Money is stored as decimal values to avoid
+I store accepted transactions separately from source rows and issues. This
+prevents a bad update from replacing previously accepted values and keeps the
+original input available for review. I use decimal fields for money to avoid
 floating-point rounding. Unique constraints prevent duplicate transaction
 IDs, duplicate versions, and ambiguous row numbers within an upload.
 
@@ -130,74 +130,90 @@ IDs, duplicate versions, and ambiguous row numbers within an upload.
 
 ### Key decisions at a glance
 
-- **Dates:** when a slash date has two valid meanings, assume day/month/year
-  and flag it.
-- **Duplicate transactions:** fill missing fields only when matching rows
+- **Dates:** I interpret ambiguous slash dates as day/month/year and flag them.
+- **Duplicate transactions:** I fill missing fields only when matching rows
   provide one clear value.
-- **Distributor names:** keep the two suspected aliases separate until a
-  trusted source confirms they are the same.
-- **Stock names:** validate against the supplied local reference, which is
-  provisional and not independently verified.
-- **Prices:** use transaction prices as estimates because the file contains no
-  live market prices.
-- **AIF rows:** confirm whether stock-level transactions represent
-  investor-level activity or underlying fund holdings.
-- **Uploads:** a missing transaction in a later upload is not a deletion.
+- **Distributor names:** I keep the suspected aliases separate because the
+  supplied data has no trusted source confirming they are the same business.
+- **Stock names:** I validate against a local reference built from the file;
+  it is provisional and not independently verified.
+- **Prices:** I use transaction prices as estimates because the file contains
+  no live market prices.
+- **AIF rows:** for this submission, I treat each row as activity for its
+  recorded client; the file does not establish whether the stock belongs to
+  that client or to the fund.
+- **Uploads:** I use delta mode, so a transaction missing from a later upload
+  is not treated as deleted.
 
 ### Date handling
 
-The pipeline accepts ISO dates (`YYYY-MM-DD`), dashed dates
-(`DD-MM-YYYY`), and slash dates. When both day/month and month/day
-interpretations are valid but produce different dates, it uses day/month/year
-and flags the row. The original date string is kept with the source row; the
-parsed date is stored in the transaction table.
+I accept ISO dates (`YYYY-MM-DD`), dashed dates (`DD-MM-YYYY`), and slash
+dates. When both day/month and month/day interpretations are valid but produce
+different dates, I use day/month/year and flag the row. I keep the original
+date string with the source row and store the parsed date in the transaction
+table.
 
-There are **52 ambiguous slash dates** in the supplied data. Under the
-day/month assumption, seven accepted rows fall outside the file's stated
-May-to-October period. This is why the latest-month report selects December
-2026. Confirm the date convention before relying on monthly results.
+I found **52 ambiguous slash dates** in the supplied data. I interpreted them
+as day/month/year; under that assumption, seven accepted rows fall outside the
+file's stated May-to-October period, and the latest-month report selects
+December 2026. The assignment does not specify a slash-date convention, so I
+would verify this assumption before using monthly results for business
+decisions.
 
 ### Duplicate transactions and missing fields
 
-Eight duplicate copies were removed from the accepted set. If repeated rows
-have blank fields but agree on all nonblank values, the pipeline fills the
-blanks and keeps one transaction. If the rows conflict, the group is
-quarantined. It does not infer a missing transaction ID from a row number or a
-client name.
+I removed eight duplicate copies from the accepted set. When repeated rows
+have blank fields but agree on all nonblank values, I fill the blanks and keep
+one transaction. When they conflict, I quarantine the group. I do not infer a
+missing transaction ID from a row number or client name.
 
-Nine rows have a missing client ID. One was safely filled from a matching
-duplicate; the other eight were quarantined. A client name alone is not a
-reliable way to identify a client.
+I found nine rows with a missing client ID. A matching duplicate supplied the
+missing ID for one row; I quarantined the other eight. I did not use a client
+name alone because it is not a reliable identifier.
 
 ### Distributor names
 
-The data contains `A. Rathi Wealth` and `Anand Rathi Wealth`. Both names are
-preserved. Their rows are flagged as a suspected alias pair and linked to
-related rows, but no verified distributor list was provided to prove they are
-the same business.
+The data contains `A. Rathi Wealth` and `Anand Rathi Wealth`. I kept both names
+separate and flagged their rows as a suspected alias pair, linking the related
+rows. The assignment provides no verified distributor list, so I could not
+establish that the names refer to the same business.
 
 ### Stock code and name
 
-The local stock reference was created from codes and names in the supplied
-file. It is not an official or independently verified exchange list. The
-`HDFCBANK` / `Infosys Ltd` conflict was quarantined because the code and name
-do not agree.
+I built the local stock reference from codes and names in the supplied file;
+it is not an official or independently verified exchange list. I quarantined
+the `HDFCBANK` / `Infosys Ltd` row because its code and name do not agree.
 
 ### Numbers and supported values
 
-Four raw rows have negative quantities; all four are quarantined. Three rows
-have totals that differ from quantity × price by more than 0.01; those rows
-are also quarantined because the source does not show which number is wrong.
-Values outside the supported fund or transaction categories are quarantined
-rather than included in reports.
+I found four raw rows with negative quantities and quarantined all four. I also
+quarantined three rows whose totals differ from quantity × price by more than
+0.01. The source does not identify which value is wrong, so I did not change
+either number. I quarantine values outside the supported fund or transaction
+categories rather than including them in reports.
 
 ### AIF transaction meaning
 
-The supplied AIF records contain stock-level transactions. The pipeline can
-validate their fields, but the file alone does not show whether these
-transactions represent an investor's activity or the fund's underlying
-holdings. Confirm this with the business before interpreting AIF portfolio
-values.
+The assignment describes the file as client transaction data, and each AIF
+row includes a client ID and stock details. For this submission, I therefore
+treat each accepted AIF row as activity for its recorded client. This is a
+working assumption: neither the assignment nor the CSV says whether a row is
+the client's own stock trade or a trade made inside the pooled fund.
+
+I found **109 accepted AIF transactions across 20 client IDs**. No accepted
+rows with the same date, stock, and transaction type are associated with
+multiple clients. I found no evidence that the same trade was repeated once
+for each investor, but this pattern does not prove who owns the stock.
+
+The client-history report adds each row's quantity to the holdings of its
+recorded client, and the distributor summary includes AIF rows in its holdings
+and flow calculations. If these rows are actually fund-level trades, the
+reports could attribute fund-owned shares and trades to individual clients.
+The AIF client holdings, values, and flows in this submission therefore reflect
+my working assumption; they are not verified investor-level holdings. If the
+intended records are fund-level trades, I would report fund holdings separately
+and model each investor's share of the fund rather than assigning the full
+stock trade to a client.
 
 ### Results for this file
 
@@ -214,32 +230,33 @@ A row can have multiple issues, so issue totals do not equal row totals.
 
 ### Roadmap at a glance
 
-1. Verify distributor identities and replace the provisional stock list with
-   an official stock reference.
-2. Use current market prices for current valuations and date-matched prices for
-   historical running values.
-3. Give users a way to review data issues and submit approved corrections.
-4. Add monitored background processing and access controls for client data.
-5. Consider full-snapshot uploads only when a trusted feed is confirmed
-   complete.
+1. I would verify distributor identities and replace the provisional stock
+   list with an official stock reference.
+2. I would use current market prices for current valuations and date-matched
+   prices for historical running values.
+3. I would add a workflow for users to review issues and submit approved
+   corrections.
+4. I would add monitored background processing and access controls for client
+   data.
+5. I would consider full-snapshot uploads only for a trusted feed confirmed to
+   be complete.
 
-### Priority: verify reference data
+### Reference data
 
-- Find a trusted distributor source before combining distributor names.
-- Replace the provisional stock list with an official NSE security master and
-  refresh it on a schedule.
+- I would first find a trusted distributor source before combining names.
+- I would replace the provisional stock list with an official NSE security
+  master and refresh it on a schedule.
 
-Verified references would make distributor summaries and stock validation
-more reliable. The distributor source must be confirmed with the business.
-Each refresh should record its source and date, validate new data, and keep
-the last known-good version if a refresh fails.
+These references would make distributor summaries and stock validation more
+reliable. I would confirm the distributor source with the business. Each
+refresh should record its source and date, validate new data, and keep the last
+known-good version if a refresh fails.
 
-### Use market prices for valuation
+### Valuation with market prices
 
 Prices from an official or licensed market-data source would make a **current
-portfolio value** more accurate than transaction prices. The system should
-store the price source and valuation time, and clearly identify stale or
-missing prices.
+portfolio value** more accurate than transaction prices. I would store the
+price source and valuation time, and clearly identify stale or missing prices.
 
 For a **historical running value**, today's live price should not be applied to
 past transactions. That would make old values look as if the current price
@@ -247,30 +264,31 @@ were known at the time. A more accurate history needs a price for each stock
 as of each transaction date, along with handling for events such as stock
 splits and other corporate actions.
 
-### Add a review process for data issues
+### Data-issue review workflow
 
-The API reports issues, but users do not yet have a workflow to review them,
-record an approved correction, and submit corrected data. A review process
-would make it clear who approved a change and why.
+The API reports issues, but users cannot yet review them, record an approved
+correction, or submit corrected data. I would add a review process that records
+who approved each change and why.
 
-### Add production operations and access controls
+### Production operations and access controls
 
-Move scheduled imports and reference refreshes to background workers. Add
-monitoring and alerts for failed or delayed runs, and restrict access to
+I would move scheduled imports and reference refreshes to background workers,
+add monitoring and alerts for failed or delayed runs, and restrict access to
 client-level data with authentication and permissions.
 
 Full-snapshot uploads could be added later, but only for an explicitly
 complete, trusted file with checks before omitted transactions are retired.
 
-## Business observations to verify
+## Business observations and assumptions
 
-- **Date convention:** ambiguous dates can change the reporting month. See
+- **Date convention:** I assume day/month/year for ambiguous slash dates; a
+  different convention would change some reporting months. See
   [Date handling](#date-handling).
-- **Distributor identity:** the suspected aliases remain separate. See
+- **Distributor identity:** I keep the suspected aliases separate because the
+  supplied data does not establish they are the same business. See
   [Distributor names](#distributor-names).
-- **AIF records:** confirm what the stock-level transactions represent before
-  treating them as direct investor holdings. See
+- **AIF records:** I treat each AIF row as activity for its recorded client,
+  but the file does not establish who owns the stock. See
   [AIF transaction meaning](#aif-transaction-meaning).
-- **Valuation:** current values are transaction-price estimates, not live
-  market prices. See
-  [How the reports calculate value](#how-the-reports-calculate-value).
+- **Valuation:** I use transaction prices as estimates, not live market
+  prices. See [How the reports calculate value](#how-the-reports-calculate-value).
