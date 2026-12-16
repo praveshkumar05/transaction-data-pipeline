@@ -28,7 +28,7 @@ Open a PostgreSQL shell (for example, `sudo -u postgres psql`) and create a
 role and database:
 
 ```sql
-CREATE USER itus_user WITH PASSWORD 'choose_a_password';
+CREATE USER itus_user WITH PASSWORD 'choose_a_password' CREATEDB;
 CREATE DATABASE itus_db OWNER itus_user;
 ```
 
@@ -52,9 +52,6 @@ Run the tests with:
 ```bash
 python manage.py test
 ```
-
-The PostgreSQL role used for tests must be allowed to create a temporary test
-database.
 
 ## API and business query
 
